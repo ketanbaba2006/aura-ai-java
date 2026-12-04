@@ -3,6 +3,7 @@ package com.aura.chatbot.controller;
 import com.aura.chatbot.service.ConversationService;
 import com.aura.chatbot.service.DocumentGeneratorService;
 import com.aura.chatbot.service.DocumentService;
+import com.aura.chatbot.service.InputUnderstandingService;
 import com.aura.chatbot.service.LlmService;
 import com.aura.chatbot.service.RealtimeSearchService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,6 +27,7 @@ public class ChatController {
     private final DocumentService documentService;
     private final DocumentGeneratorService documentGeneratorService;
     private final ConversationService conversationService;
+    private final InputUnderstandingService inputUnderstandingService;
     private final ObjectMapper mapper = new ObjectMapper();
     private final ExecutorService executor = Executors.newCachedThreadPool();
 
@@ -41,12 +43,14 @@ public class ChatController {
                           RealtimeSearchService searchService,
                           DocumentService documentService,
                           DocumentGeneratorService documentGeneratorService,
-                          ConversationService conversationService) {
+                          ConversationService conversationService,
+                          InputUnderstandingService inputUnderstandingService) {
         this.llmService = llmService;
         this.searchService = searchService;
         this.documentService = documentService;
         this.documentGeneratorService = documentGeneratorService;
         this.conversationService = conversationService;
+        this.inputUnderstandingService = inputUnderstandingService;
     }
 
     @GetMapping({"/api/v1/health", "/api/health", "/health"})
@@ -248,11 +252,15 @@ public class ChatController {
                 finalUserPrompt.append("User Request: ").append(message);
                 history.add(Map.of("role", "user", "content", finalUserPrompt.toString()));
 
-                sendEvent(emitter, "status", Map.of("content", "Generating response..."));
+                InputUnderstandingService.InputAnalysis analysis = inputUnderstandingService.analyze(
+                        message, !docIdsToInclude.isEmpty(), isDeepResearch, !searchContext.isBlank()
+                );
+
+                sendEvent(emitter, "status", Map.of("content", "Generating response (" + analysis.intent().name().replace("_", " ") + ")..."));
 
                 String reply = llmService.streamChat(
                         history,
-                        SYSTEM_PROMPT,
+                        SYSTEM_PROMPT + "\n" + analysis.systemGuidance(),
                         provider,
                         model,
                         customGroqKey,
@@ -272,7 +280,7 @@ public class ChatController {
                     reply = fallback;
                 }
 
-                conversationService.addMessage(conversationId, "assistant", reply);
+                conversationService.addMessage(conversationId, "assistant", inputUnderstandingService.verifyResponse(reply));
 
                 if (requestedFormat != null && hasRealReply) {
                     try {
