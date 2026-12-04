@@ -1,0 +1,371 @@
+(function () {
+    'use strict';
+
+    let currentConversationId = null;
+    let isStreaming = false;
+    let webSearchEnabled = false;
+    let pendingAttachments = [];
+    const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
+
+    const chatInput = document.getElementById('chatInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const newChatBtn = document.getElementById('newChatBtn');
+    const chatHistory = document.getElementById('chatHistory');
+    const searchChats = document.getElementById('searchChats');
+    const messagesContainer = document.getElementById('messagesContainer');
+    const welcomeScreen = document.getElementById('welcomeScreen');
+    const chatScroll = document.getElementById('chatScroll');
+    const statusPill = document.getElementById('statusPill');
+    const statusText = document.getElementById('statusText');
+    const attachBtn = document.getElementById('attachBtn');
+    const fileInput = document.getElementById('fileInput');
+    const attachmentTray = document.getElementById('attachmentTray');
+    const webSearchToggle = document.getElementById('webSearchToggle');
+    const modelSelect = document.getElementById('modelSelect');
+    const themeToggleBtn = document.getElementById('themeToggleBtn');
+    const settingsBtn = document.getElementById('settingsBtn');
+    const settingsModal = document.getElementById('settingsModal');
+    const closeSettingsBtn = document.getElementById('closeSettingsBtn');
+    const saveSettingsBtn = document.getElementById('saveSettingsBtn');
+    const sidebar = document.getElementById('sidebar');
+    const toggleSidebarBtn = document.getElementById('toggleSidebarBtn');
+
+    // Init theme
+    const savedTheme = localStorage.getItem('aura_theme') || 'dark';
+    if (savedTheme === 'light') document.documentElement.setAttribute('data-theme', 'light');
+
+    themeToggleBtn.addEventListener('click', () => {
+        const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+        if (isLight) {
+            document.documentElement.removeAttribute('data-theme');
+            localStorage.setItem('aura_theme', 'dark');
+        } else {
+            document.documentElement.setAttribute('data-theme', 'light');
+            localStorage.setItem('aura_theme', 'light');
+        }
+    });
+
+    if (toggleSidebarBtn) {
+        toggleSidebarBtn.addEventListener('click', () => sidebar.classList.toggle('open'));
+    }
+
+    webSearchToggle.addEventListener('click', () => {
+        webSearchEnabled = !webSearchEnabled;
+        webSearchToggle.classList.toggle('active', webSearchEnabled);
+    });
+
+    // Settings Modal
+    settingsBtn.addEventListener('click', () => {
+        document.getElementById('groqKeyInput').value = localStorage.getItem('aura_groq_key') || '';
+        document.getElementById('geminiKeyInput').value = localStorage.getItem('aura_gemini_key') || '';
+        document.getElementById('openrouterKeyInput').value = localStorage.getItem('aura_openrouter_key') || '';
+        document.getElementById('nvidiaKeyInput').value = localStorage.getItem('aura_nvidia_key') || '';
+        document.getElementById('omnirouteKeyInput').value = localStorage.getItem('aura_omniroute_key') || '';
+        settingsModal.style.display = 'flex';
+    });
+    closeSettingsBtn.addEventListener('click', () => settingsModal.style.display = 'none');
+    saveSettingsBtn.addEventListener('click', async () => {
+        localStorage.setItem('aura_groq_key', document.getElementById('groqKeyInput').value.trim());
+        localStorage.setItem('aura_gemini_key', document.getElementById('geminiKeyInput').value.trim());
+        localStorage.setItem('aura_openrouter_key', document.getElementById('openrouterKeyInput').value.trim());
+        localStorage.setItem('aura_nvidia_key', document.getElementById('nvidiaKeyInput').value.trim());
+        localStorage.setItem('aura_omniroute_key', document.getElementById('omnirouteKeyInput').value.trim());
+        settingsModal.style.display = 'none';
+        await syncModels();
+    });
+
+    async function syncModels() {
+        try {
+            const res = await fetch('/api/models/sync', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    custom_groq_key: localStorage.getItem('aura_groq_key') || null,
+                    custom_gemini_key: localStorage.getItem('aura_gemini_key') || null,
+                    custom_openrouter_key: localStorage.getItem('aura_openrouter_key') || null,
+                    custom_nvidia_key: localStorage.getItem('aura_nvidia_key') || null,
+                    custom_omniroute_key: localStorage.getItem('aura_omniroute_key') || null
+                })
+            });
+            const data = await res.json();
+            if (data.models && data.models.length) {
+                const prev = modelSelect.value;
+                modelSelect.innerHTML = '';
+                data.models.forEach(m => {
+                    const opt = document.createElement('option');
+                    opt.value = `${m.provider}|${m.id}`;
+                    opt.textContent = m.name;
+                    modelSelect.appendChild(opt);
+                });
+                if ([...modelSelect.options].some(o => o.value === prev)) {
+                    modelSelect.value = prev;
+                }
+            }
+        } catch (_) {}
+    }
+
+    // File Upload (up to 20 MB)
+    attachBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async (e) => {
+        for (const file of e.target.files) {
+            if (file.size > MAX_FILE_BYTES) {
+                alert(`"${file.name}" exceeds the 20 MB limit.`);
+                continue;
+            }
+            const formData = new FormData();
+            formData.append('file', file);
+            try {
+                const res = await fetch('/api/upload', { method: 'POST', body: formData });
+                const data = await res.json();
+                if (data.success) {
+                    pendingAttachments.push(data);
+                    renderAttachments();
+                } else {
+                    alert(data.error || 'Upload failed');
+                }
+            } catch (err) {
+                alert('Upload error: ' + err.message);
+            }
+        }
+        fileInput.value = '';
+    });
+
+    function renderAttachments() {
+        attachmentTray.innerHTML = '';
+        pendingAttachments.forEach((att, idx) => {
+            const pill = document.createElement('div');
+            pill.className = 'att-pill';
+            const sizeKb = Math.max(1, Math.round(att.size / 1024));
+            pill.innerHTML = `<span>📄 ${att.name} (${sizeKb} KB)</span><button data-idx="${idx}">✕</button>`;
+            pill.querySelector('button').addEventListener('click', () => {
+                pendingAttachments.splice(idx, 1);
+                renderAttachments();
+            });
+            attachmentTray.appendChild(pill);
+        });
+    }
+
+    // Input auto-resize & Enter to send
+    chatInput.addEventListener('input', () => {
+        chatInput.style.height = 'auto';
+        chatInput.style.height = Math.min(chatInput.scrollHeight, 160) + 'px';
+    });
+    chatInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            sendMessage();
+        }
+    });
+    sendBtn.addEventListener('click', sendMessage);
+
+    document.querySelectorAll('.suggestion-card').forEach(card => {
+        card.addEventListener('click', () => {
+            chatInput.value = card.dataset.msg;
+            sendMessage();
+        });
+    });
+
+    newChatBtn.addEventListener('click', () => {
+        currentConversationId = null;
+        messagesContainer.innerHTML = '';
+        welcomeScreen.style.display = 'block';
+        sidebar.classList.remove('open');
+    });
+
+    async function loadConversations() {
+        try {
+            const res = await fetch('/api/chat/conversations');
+            const list = await res.json();
+            renderHistory(list);
+        } catch (_) {}
+    }
+
+    function renderHistory(list) {
+        const q = (searchChats.value || '').toLowerCase();
+        chatHistory.innerHTML = '';
+        list.filter(c => c.title.toLowerCase().includes(q)).forEach(c => {
+            const item = document.createElement('div');
+            item.className = 'history-item' + (c.id === currentConversationId ? ' active' : '');
+            item.innerHTML = `<span class="history-title">${escapeHtml(c.title)}</span><button class="history-del" title="Delete">✕</button>`;
+            item.querySelector('.history-title').addEventListener('click', () => openConversation(c.id));
+            item.querySelector('.history-del').addEventListener('click', async (e) => {
+                e.stopPropagation();
+                await fetch(`/api/chat/conversations/${c.id}`, { method: 'DELETE' });
+                if (currentConversationId === c.id) newChatBtn.click();
+                loadConversations();
+            });
+            chatHistory.appendChild(item);
+        });
+    }
+    searchChats.addEventListener('input', loadConversations);
+
+    async function openConversation(id) {
+        currentConversationId = id;
+        welcomeScreen.style.display = 'none';
+        messagesContainer.innerHTML = '';
+        const res = await fetch(`/api/chat/conversations/${id}/messages`);
+        const msgs = await res.json();
+        msgs.forEach(m => appendMessage(m.role, m.content));
+        sidebar.classList.remove('open');
+        loadConversations();
+    }
+
+    async function sendMessage() {
+        if (isStreaming) return;
+        const rawText = chatInput.value.trim();
+        if (!rawText && pendingAttachments.length === 0) return;
+
+        let text = rawText || 'Analyze the attached document(s) and summarize the key points.';
+        if (webSearchEnabled && !text.toLowerCase().includes('[search web]')) {
+            text = '[Search web] ' + text;
+        }
+
+        const attachmentsToSend = [...pendingAttachments];
+        pendingAttachments = [];
+        renderAttachments();
+
+        welcomeScreen.style.display = 'none';
+        const displayUser = attachmentsToSend.length
+            ? `${rawText || 'Analyze attached document(s)'}\n\n[Attached: ${attachmentsToSend.map(a => a.name).join(', ')}]`
+            : rawText;
+        appendMessage('user', displayUser);
+
+        chatInput.value = '';
+        chatInput.style.height = 'auto';
+        isStreaming = true;
+        statusPill.style.display = 'flex';
+        statusText.textContent = 'Connecting to AURA Java Core...';
+
+        const [provider, model] = (modelSelect.value || 'auto|auto').split('|');
+        const botBodyEl = createBotMessage();
+        let buffer = '';
+        let sourcesList = [];
+
+        try {
+            const res = await fetch('/api/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    conversationId: currentConversationId,
+                    message: text,
+                    provider,
+                    model,
+                    attachments: attachmentsToSend,
+                    custom_groq_key: localStorage.getItem('aura_groq_key') || null,
+                    custom_gemini_key: localStorage.getItem('aura_gemini_key') || null,
+                    custom_openrouter_key: localStorage.getItem('aura_openrouter_key') || null,
+                    custom_nvidia_key: localStorage.getItem('aura_nvidia_key') || null,
+                    custom_omniroute_key: localStorage.getItem('aura_omniroute_key') || null
+                })
+            });
+
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let sseBuf = '';
+            let currentEvent = '';
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                sseBuf += decoder.decode(value, { stream: true });
+                const lines = sseBuf.split('\n');
+                sseBuf = lines.pop() || '';
+
+                for (const line of lines) {
+                    const trimmed = line.trim();
+                    if (trimmed.startsWith('event:')) {
+                        currentEvent = trimmed.substring(6).trim();
+                    } else if (trimmed.startsWith('data:')) {
+                        const dataStr = trimmed.substring(5).trim();
+                        if (!dataStr) continue;
+                        try {
+                            const data = JSON.parse(dataStr);
+                            if (currentEvent === 'conversation_id') {
+                                currentConversationId = data.conversation_id;
+                            } else if (currentEvent === 'status') {
+                                statusText.textContent = data.content || 'Thinking...';
+                            } else if (currentEvent === 'sources') {
+                                sourcesList = data.sources || [];
+                            } else if (currentEvent === 'token') {
+                                statusPill.style.display = 'none';
+                                buffer += data.content || '';
+                                botBodyEl.innerHTML = marked.parse(buffer);
+                                chatScroll.scrollTop = chatScroll.scrollHeight;
+                            } else if (currentEvent === 'error') {
+                                botBodyEl.innerHTML = `<p style="color:#ef4444;">⚠️ ${escapeHtml(data.message || 'Error')}</p>`;
+                            }
+                        } catch (_) {}
+                        currentEvent = '';
+                    }
+                }
+            }
+
+            if (sourcesList.length) {
+                const srcDiv = document.createElement('div');
+                srcDiv.className = 'sources-bar';
+                sourcesList.forEach((s, i) => {
+                    const a = document.createElement('a');
+                    a.className = 'source-chip';
+                    a.href = s.url;
+                    a.target = '_blank';
+                    a.rel = 'noopener noreferrer';
+                    a.textContent = `[${i + 1}] ${s.title}`;
+                    srcDiv.appendChild(a);
+                });
+                botBodyEl.appendChild(srcDiv);
+            }
+
+            botBodyEl.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+            loadConversations();
+        } catch (err) {
+            botBodyEl.innerHTML = `<p style="color:#ef4444;">⚠️ Connection error: ${escapeHtml(err.message)}</p>`;
+        } finally {
+            isStreaming = false;
+            statusPill.style.display = 'none';
+        }
+    }
+
+    function appendMessage(role, content) {
+        if (role === 'user') {
+            const div = document.createElement('div');
+            div.className = 'message user';
+            div.innerHTML = `<div class="msg-bubble">${escapeHtml(content)}</div>`;
+            messagesContainer.appendChild(div);
+        } else {
+            const body = createBotMessage();
+            body.innerHTML = marked.parse(content);
+            body.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+        }
+        chatScroll.scrollTop = chatScroll.scrollHeight;
+    }
+
+    function createBotMessage() {
+        const div = document.createElement('div');
+        div.className = 'message assistant';
+        div.innerHTML = `
+            <img src="/assets/aura-logo.png" alt="AURA AI" class="avatar-bot">
+            <div class="msg-content" style="flex:1;min-width:0;">
+                <div class="msg-body"></div>
+                <div class="msg-actions">
+                    <button class="msg-action-btn copy-btn">Copy</button>
+                </div>
+            </div>`;
+        const body = div.querySelector('.msg-body');
+        div.querySelector('.copy-btn').addEventListener('click', (e) => {
+            navigator.clipboard.writeText(body.innerText);
+            e.target.textContent = 'Copied!';
+            setTimeout(() => e.target.textContent = 'Copy', 1500);
+        });
+        messagesContainer.appendChild(div);
+        return body;
+    }
+
+    function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, m => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[m]));
+    }
+
+    loadConversations();
+    syncModels();
+})();
