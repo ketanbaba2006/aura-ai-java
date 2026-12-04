@@ -17,6 +17,7 @@
 
     let currentConversationId = null;
     let isStreaming = false;
+    let activeAbortController = null;
     let webSearchEnabled = false;
     let deepResearchEnabled = false;
     let pendingAttachments = [];
@@ -127,18 +128,41 @@
         } catch (_) {}
     }
 
-    // File Upload (up to 20 MB)
-    attachBtn.addEventListener('click', () => fileInput.click());
-    fileInput.addEventListener('change', async (e) => {
-        for (const file of e.target.files) {
+    const SEND_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+    const STOP_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
+
+    function setStreamingUi(streaming) {
+        isStreaming = streaming;
+        if (streaming) {
+            sendBtn.innerHTML = STOP_ICON;
+            sendBtn.title = 'Stop Generating';
+            sendBtn.style.background = '#ef4444';
+        } else {
+            sendBtn.innerHTML = SEND_ICON;
+            sendBtn.title = 'Send Message (Enter)';
+            sendBtn.style.background = '';
+        }
+    }
+
+    function stopGeneration() {
+        if (activeAbortController) {
+            activeAbortController.abort();
+            activeAbortController = null;
+        }
+        setStreamingUi(false);
+        statusPill.style.display = 'none';
+    }
+
+    async function handleFiles(files) {
+        const isHosted = window.location.hostname === 'auraainet.xyz' || window.location.hostname === 'www.auraainet.xyz';
+        const uploadUrl = isHosted ? 'https://aura-ai-world.onrender.com/api/upload' : '/api/upload';
+        for (const file of files) {
             if (file.size > MAX_FILE_BYTES) {
                 alert(`"${file.name}" exceeds the 20 MB limit.`);
                 continue;
             }
             const formData = new FormData();
             formData.append('file', file);
-            const isHosted = window.location.hostname === 'auraainet.xyz' || window.location.hostname === 'www.auraainet.xyz';
-            const uploadUrl = isHosted ? 'https://aura-ai-world.onrender.com/api/upload' : '/api/upload';
             try {
                 const res = await fetch(uploadUrl, { method: 'POST', body: formData });
                 const data = await res.json();
@@ -152,8 +176,39 @@
                 alert('Upload error: ' + err.message);
             }
         }
+    }
+
+    // File Upload (up to 20 MB) + Drag & Drop
+    attachBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async (e) => {
+        await handleFiles(e.target.files);
         fileInput.value = '';
     });
+
+    const dropZone = document.querySelector('.main-area');
+    if (dropZone) {
+        ['dragenter', 'dragover'].forEach(evt => {
+            dropZone.addEventListener(evt, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dropZone.style.outline = '2px dashed var(--accent)';
+                dropZone.style.outlineOffset = '-6px';
+            });
+        });
+        ['dragleave', 'drop'].forEach(evt => {
+            dropZone.addEventListener(evt, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dropZone.style.outline = '';
+                dropZone.style.outlineOffset = '';
+            });
+        });
+        dropZone.addEventListener('drop', async (e) => {
+            if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+                await handleFiles(e.dataTransfer.files);
+            }
+        });
+    }
 
     function renderAttachments() {
         attachmentTray.innerHTML = '';
@@ -181,7 +236,10 @@
             sendMessage();
         }
     });
-    sendBtn.addEventListener('click', sendMessage);
+    sendBtn.addEventListener('click', () => {
+        if (isStreaming) stopGeneration();
+        else sendMessage();
+    });
 
     document.querySelectorAll('.suggestion-card').forEach(card => {
         card.addEventListener('click', () => {
@@ -257,7 +315,8 @@
 
         chatInput.value = '';
         chatInput.style.height = 'auto';
-        isStreaming = true;
+        activeAbortController = new AbortController();
+        setStreamingUi(true);
         statusPill.style.display = 'flex';
         statusText.textContent = 'Connecting to AURA Java Core...';
 
@@ -270,6 +329,7 @@
             const res = await fetch('/api/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                signal: activeAbortController.signal,
                 body: JSON.stringify({
                     conversationId: currentConversationId,
                     message: text,
@@ -349,9 +409,12 @@
             botBodyEl.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
             loadConversations();
         } catch (err) {
-            botBodyEl.innerHTML = `<p style="color:#ef4444;">⚠️ Connection error: ${escapeHtml(err.message)}</p>`;
+            if (err.name !== 'AbortError') {
+                botBodyEl.innerHTML = `<p style="color:#ef4444;">⚠️ Connection error: ${escapeHtml(err.message)}</p>`;
+            }
         } finally {
-            isStreaming = false;
+            activeAbortController = null;
+            setStreamingUi(false);
             statusPill.style.display = 'none';
         }
     }
