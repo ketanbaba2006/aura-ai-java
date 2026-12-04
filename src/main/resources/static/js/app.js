@@ -137,8 +137,10 @@
             }
             const formData = new FormData();
             formData.append('file', file);
+            const isHosted = window.location.hostname === 'auraainet.xyz' || window.location.hostname === 'www.auraainet.xyz';
+            const uploadUrl = isHosted ? 'https://aura-ai-world.onrender.com/api/upload' : '/api/upload';
             try {
-                const res = await fetch('/api/upload', { method: 'POST', body: formData });
+                const res = await fetch(uploadUrl, { method: 'POST', body: formData });
                 const data = await res.json();
                 if (data.success) {
                     pendingAttachments.push(data);
