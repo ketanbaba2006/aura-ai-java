@@ -11,8 +11,10 @@ import org.springframework.stereotype.Service;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class RealtimeSearchService {
@@ -62,5 +64,49 @@ public class RealtimeSearchService {
               .append("Snippet: ").append(r.get("snippet")).append("\n\n");
         }
         return sb.toString();
+    }
+
+    public List<Map<String, String>> deepResearch(String topic) {
+        List<Map<String, String>> allResults = new ArrayList<>();
+        Set<String> seenUrls = new HashSet<>();
+
+        String[] queries = {
+                topic,
+                topic + " latest news 2026",
+                topic + " analysis architecture features"
+        };
+
+        for (String q : queries) {
+            for (Map<String, String> r : searchWeb(q, 4)) {
+                String u = r.get("url");
+                if (u != null && seenUrls.add(u)) {
+                    String enrichedSnippet = r.get("snippet");
+                    String pageText = fetchPageExcerpt(u);
+                    if (!pageText.isBlank()) {
+                        enrichedSnippet = enrichedSnippet + "\nPage Excerpt: " + pageText;
+                    }
+                    allResults.add(Map.of(
+                            "title", r.get("title"),
+                            "url", u,
+                            "snippet", enrichedSnippet
+                    ));
+                    if (allResults.size() >= 8) return allResults;
+                }
+            }
+        }
+        return allResults;
+    }
+
+    private String fetchPageExcerpt(String url) {
+        try {
+            Document doc = Jsoup.connect(url)
+                    .userAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
+                    .timeout(4500)
+                    .get();
+            String text = doc.body() != null ? doc.body().text() : "";
+            return text.length() > 900 ? text.substring(0, 900) : text;
+        } catch (Exception e) {
+            return "";
+        }
     }
 }

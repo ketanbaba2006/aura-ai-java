@@ -1,9 +1,24 @@
 (function () {
     'use strict';
 
+    if (!localStorage.getItem('aura_token')) {
+        window.location.href = '/login.html';
+        return;
+    }
+
+    const logoutBtn = document.getElementById('logoutBtn');
+    if (logoutBtn) {
+        logoutBtn.addEventListener('click', () => {
+            localStorage.removeItem('aura_token');
+            localStorage.removeItem('aura_user');
+            window.location.href = '/login.html';
+        });
+    }
+
     let currentConversationId = null;
     let isStreaming = false;
     let webSearchEnabled = false;
+    let deepResearchEnabled = false;
     let pendingAttachments = [];
     const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
 
@@ -21,6 +36,7 @@
     const fileInput = document.getElementById('fileInput');
     const attachmentTray = document.getElementById('attachmentTray');
     const webSearchToggle = document.getElementById('webSearchToggle');
+    const deepResearchToggle = document.getElementById('deepResearchToggle');
     const modelSelect = document.getElementById('modelSelect');
     const themeToggleBtn = document.getElementById('themeToggleBtn');
     const settingsBtn = document.getElementById('settingsBtn');
@@ -53,6 +69,13 @@
         webSearchEnabled = !webSearchEnabled;
         webSearchToggle.classList.toggle('active', webSearchEnabled);
     });
+
+    if (deepResearchToggle) {
+        deepResearchToggle.addEventListener('click', () => {
+            deepResearchEnabled = !deepResearchEnabled;
+            deepResearchToggle.classList.toggle('active', deepResearchEnabled);
+        });
+    }
 
     // Settings Modal
     settingsBtn.addEventListener('click', () => {
@@ -250,6 +273,7 @@
                     message: text,
                     provider,
                     model,
+                    deepResearch: deepResearchEnabled,
                     attachments: attachmentsToSend,
                     custom_groq_key: localStorage.getItem('aura_groq_key') || null,
                     custom_gemini_key: localStorage.getItem('aura_gemini_key') || null,
@@ -286,6 +310,11 @@
                                 statusText.textContent = data.content || 'Thinking...';
                             } else if (currentEvent === 'sources') {
                                 sourcesList = data.sources || [];
+                            } else if (currentEvent === 'document') {
+                                const docCard = document.createElement('div');
+                                docCard.style.cssText = 'margin-top:12px;padding:10px 14px;border-radius:10px;background:var(--bg-surface);border:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:12px;';
+                                docCard.innerHTML = `<span style="font-size:13px;font-weight:500;">📄 ${escapeHtml(data.filename)}</span><a href="${data.downloadUrl}" download="${escapeHtml(data.filename)}" style="padding:6px 12px;border-radius:8px;background:var(--accent);color:#fff;text-decoration:none;font-size:12.5px;font-weight:600;">Download ${escapeHtml(data.format)}</a>`;
+                                botBodyEl.parentElement.appendChild(docCard);
                             } else if (currentEvent === 'token') {
                                 statusPill.style.display = 'none';
                                 buffer += data.content || '';

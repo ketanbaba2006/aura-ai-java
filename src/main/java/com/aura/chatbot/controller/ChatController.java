@@ -1,6 +1,7 @@
 package com.aura.chatbot.controller;
 
 import com.aura.chatbot.service.ConversationService;
+import com.aura.chatbot.service.DocumentGeneratorService;
 import com.aura.chatbot.service.DocumentService;
 import com.aura.chatbot.service.LlmService;
 import com.aura.chatbot.service.RealtimeSearchService;
@@ -23,6 +24,7 @@ public class ChatController {
     private final LlmService llmService;
     private final RealtimeSearchService searchService;
     private final DocumentService documentService;
+    private final DocumentGeneratorService documentGeneratorService;
     private final ConversationService conversationService;
     private final ObjectMapper mapper = new ObjectMapper();
     private final ExecutorService executor = Executors.newCachedThreadPool();
@@ -38,10 +40,12 @@ public class ChatController {
     public ChatController(LlmService llmService,
                           RealtimeSearchService searchService,
                           DocumentService documentService,
+                          DocumentGeneratorService documentGeneratorService,
                           ConversationService conversationService) {
         this.llmService = llmService;
         this.searchService = searchService;
         this.documentService = documentService;
+        this.documentGeneratorService = documentGeneratorService;
         this.conversationService = conversationService;
     }
 
@@ -144,13 +148,26 @@ public class ChatController {
 
                 sendEvent(emitter, "conversation_id", Map.of("conversation_id", conversationId));
                 conversationService.addMessage(conversationId, "user", message);
+                ConversationService.Conversation conv = conversationService.get(conversationId);
 
-                // 1. Build document context if files are attached
+                // 1. Build document context if files are attached (or remembered from earlier in this conversation)
                 StringBuilder docContext = new StringBuilder();
-                if (!attachments.isEmpty()) {
+                Set<String> docIdsToInclude = new LinkedHashSet<>();
+                if (conv != null) {
+                    docIdsToInclude.addAll(conv.attachedDocumentIds);
+                }
+                for (Map<String, Object> att : attachments) {
+                    String fileId = String.valueOf(att.getOrDefault("uploadFileId", att.getOrDefault("fileId", "")));
+                    if (!fileId.isBlank()) {
+                        docIdsToInclude.add(fileId);
+                        if (conv != null && !conv.attachedDocumentIds.contains(fileId)) {
+                            conv.attachedDocumentIds.add(fileId);
+                        }
+                    }
+                }
+                if (!docIdsToInclude.isEmpty()) {
                     sendEvent(emitter, "status", Map.of("content", "Analyzing uploaded document(s)..."));
-                    for (Map<String, Object> att : attachments) {
-                        String fileId = String.valueOf(att.getOrDefault("uploadFileId", att.getOrDefault("fileId", "")));
+                    for (String fileId : docIdsToInclude) {
                         DocumentService.StoredDocument doc = documentService.getDocument(fileId);
                         if (doc != null) {
                             docContext.append("\n=== UPLOADED DOCUMENT: ").append(doc.name).append(" ===\n")
@@ -159,22 +176,59 @@ public class ChatController {
                     }
                 }
 
-                // 2. Real-time web search if requested or needed
+                // 2. Real-time web search or Deep Research (skip if user is asking about an attached document)
                 String searchContext = "";
-                if (shouldSearchWeb(message)) {
+                boolean isAskingAboutAttachment = !attachments.isEmpty()
+                        || (!docIdsToInclude.isEmpty() && (message.toLowerCase().contains("this") || message.toLowerCase().contains("document") || message.toLowerCase().contains("file") || message.toLowerCase().contains("pdf")));
+
+                boolean isDeepResearch = !isAskingAboutAttachment && (Boolean.TRUE.equals(body.get("deepResearch"))
+                        || message.toLowerCase().contains("[deep research]")
+                        || message.toLowerCase().contains("deep research")
+                        || message.toLowerCase().contains("deepresearch"));
+
+                if (isDeepResearch) {
+                    sendEvent(emitter, "status", Map.of("content", "Conducting Deep Research across multiple live sources..."));
+                    String cleanQuery = message.replaceAll("(?i)\\[deep research\\]|deep\\s*research|now do a|on", "").trim();
+                    if (cleanQuery.isBlank()) cleanQuery = message;
+                    List<Map<String, String>> results = searchService.deepResearch(cleanQuery);
+                    if (!results.isEmpty()) {
+                        searchContext = searchService.formatSearchContext(results)
+                                + "\nDEEP RESEARCH INSTRUCTIONS: Synthesize a comprehensive, publication-grade report with Executive Summary, Key Findings, Detailed Analysis, Comparison Table (if applicable), and inline citations [1], [2].\n";
+                        sendEvent(emitter, "sources", Map.of("sources", results));
+                    }
+                } else if (!isAskingAboutAttachment && shouldSearchWeb(message)) {
                     sendEvent(emitter, "status", Map.of("content", "Searching real-time web sources..."));
-                    String cleanQuery = message.replace("[Search web]", "")
-                            .replace("[Deep Research]", "")
-                            .trim();
-                    List<Map<String, String>> results = searchService.searchWeb(cleanQuery, 5);
+                    String cleanQuery = message.replace("[Search web]", "").trim();
+                    List<Map<String, String>> results = searchService.searchWeb(cleanQuery, 6);
                     if (!results.isEmpty()) {
                         searchContext = searchService.formatSearchContext(results);
                         sendEvent(emitter, "sources", Map.of("sources", results));
                     }
                 }
 
+                String requestedFormat = detectRequestedFormat(message);
+
+                // If user is asking to export the previous response (only when no new file is attached and it's not a question)
+                if (requestedFormat != null && attachments.isEmpty() && isPureExportRequest(message) && conv != null) {
+                    String lastAssistantContent = findLastAssistantMessage(conv);
+                    if (lastAssistantContent != null && !lastAssistantContent.isBlank()) {
+                        String docTitle = findLastUserTitle(conv);
+                        DocumentGeneratorService.GeneratedFile gen = documentGeneratorService.generate(docTitle, lastAssistantContent, requestedFormat);
+                        String confirmMsg = "Here is your **" + requestedFormat.toUpperCase() + "** document generated from the previous response:";
+                        sendEvent(emitter, "token", Map.of("content", confirmMsg));
+                        sendEvent(emitter, "document", Map.of(
+                                "downloadUrl", "/api/download/" + gen.id(),
+                                "filename", gen.filename(),
+                                "format", requestedFormat.toUpperCase()
+                        ));
+                        conversationService.addMessage(conversationId, "assistant", confirmMsg);
+                        sendEvent(emitter, "done", Map.of("model", model, "provider", provider));
+                        emitter.complete();
+                        return;
+                    }
+                }
+
                 // 3. Build conversation history for LLM
-                ConversationService.Conversation conv = conversationService.get(conversationId);
                 List<Map<String, String>> history = new ArrayList<>();
                 if (conv != null) {
                     int start = Math.max(0, conv.messages.size() - 12);
@@ -209,13 +263,31 @@ public class ChatController {
                         token -> sendEvent(emitter, "token", Map.of("content", token))
                 );
 
-                if (reply == null || reply.isBlank()) {
-                    String fallback = "I'm ready to help! Please configure a free Groq, Gemini, or OpenRouter API key in **Settings** (or server environment variables) to enable live AI responses.";
+                boolean hasRealReply = reply != null && !reply.isBlank();
+                if (!hasRealReply) {
+                    String fallback = !searchContext.isBlank()
+                            ? "## Real-Time Findings\n\nAll configured LLM providers were temporarily rate-limited, but here are the live web results:\n\n" + searchContext
+                            : "I'm ready to help! Please configure a free Groq, Gemini, NVIDIA, OmniRoute, or OpenRouter API key in **Settings** (or server environment variables) to enable live AI responses.";
                     sendEvent(emitter, "token", Map.of("content", fallback));
                     reply = fallback;
                 }
 
                 conversationService.addMessage(conversationId, "assistant", reply);
+
+                if (requestedFormat != null && hasRealReply) {
+                    try {
+                        String docTitle = message.length() > 50 ? message.substring(0, 50) : message;
+                        DocumentGeneratorService.GeneratedFile gen = documentGeneratorService.generate(docTitle, reply, requestedFormat);
+                        sendEvent(emitter, "document", Map.of(
+                                "downloadUrl", "/api/download/" + gen.id(),
+                                "filename", gen.filename(),
+                                "format", requestedFormat.toUpperCase()
+                        ));
+                    } catch (Exception genEx) {
+                        logger.warn("Document generation failed: {}", genEx.getMessage());
+                    }
+                }
+
                 sendEvent(emitter, "done", Map.of("model", model, "provider", provider));
                 emitter.complete();
             } catch (Exception e) {
@@ -226,6 +298,51 @@ public class ChatController {
         });
 
         return emitter;
+    }
+
+    private boolean isPureExportRequest(String msg) {
+        String lower = msg.toLowerCase().trim();
+        if (lower.endsWith("?") || lower.startsWith("what") || lower.startsWith("who")
+                || lower.startsWith("explain") || lower.startsWith("summarize") || lower.startsWith("read")) {
+            return false;
+        }
+        return msg.split("\\s+").length <= 12
+                && (lower.contains("give me") || lower.contains("send me")
+                    || lower.contains("in pdf") || lower.contains("as pdf")
+                    || lower.contains("pdf format") || lower.contains("docx format")
+                    || lower.startsWith("export") || lower.startsWith("convert") || lower.startsWith("download"));
+    }
+
+    private String findLastAssistantMessage(ConversationService.Conversation conv) {
+        for (int i = conv.messages.size() - 1; i >= 0; i--) {
+            ConversationService.ChatMsg m = conv.messages.get(i);
+            if ("assistant".equals(m.role) && m.content != null && !m.content.isBlank()
+                    && !m.content.startsWith("Here is your **")) {
+                return m.content;
+            }
+        }
+        return null;
+    }
+
+    private String findLastUserTitle(ConversationService.Conversation conv) {
+        for (int i = conv.messages.size() - 2; i >= 0; i--) {
+            ConversationService.ChatMsg m = conv.messages.get(i);
+            if ("user".equals(m.role) && m.content != null && !m.content.isBlank()) {
+                return m.content.length() > 50 ? m.content.substring(0, 50) : m.content;
+            }
+        }
+        return "AURA_Document";
+    }
+
+    private String detectRequestedFormat(String msg) {
+        String lower = msg.toLowerCase();
+        if (lower.contains("pdf")) return "pdf";
+        if (lower.contains("docx") || lower.contains("word document") || lower.contains("word format")) return "docx";
+        if (lower.contains("xlsx") || lower.contains("excel")) return "xlsx";
+        if (lower.contains("csv")) return "csv";
+        if (lower.contains("markdown") || lower.contains(".md")) return "md";
+        if (lower.contains("txt") || lower.contains("text file")) return "txt";
+        return null;
     }
 
     private boolean shouldSearchWeb(String msg) {

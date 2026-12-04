@@ -30,6 +30,7 @@ public class ConversationService {
         public String createdAt;
         public String updatedAt;
         public final List<ChatMsg> messages = Collections.synchronizedList(new ArrayList<>());
+        public final List<String> attachedDocumentIds = Collections.synchronizedList(new ArrayList<>());
 
         public Conversation(String title) {
             this.id = UUID.randomUUID().toString();

@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign In — AURA AI</title>
+    <link rel="icon" type="image/png" href="/assets/aura-logo.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #0f1115;
+            --card: #161920;
+            --surface: #1c2028;
+            --border: rgba(255, 255, 255, 0.08);
+            --text: #eceef2;
+            --muted: #9aa1ae;
+            --accent: #10a37f;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .auth-card {
+            width: 100%;
+            max-width: 400px;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 28px;
+        }
+        .auth-header { text-align: center; margin-bottom: 22px; }
+        .auth-logo { width: 52px; height: 52px; border-radius: 12px; margin-bottom: 12px; }
+        .auth-header h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+        .auth-header p { font-size: 13.5px; color: var(--muted); }
+        .tabs { display: flex; gap: 6px; background: var(--surface); padding: 4px; border-radius: 10px; margin-bottom: 18px; }
+        .tab-btn {
+            flex: 1; padding: 8px; border: none; border-radius: 8px; background: none;
+            color: var(--muted); font-weight: 600; font-size: 13px; cursor: pointer;
+        }
+        .tab-btn.active { background: var(--card); color: var(--text); }
+        .form-group { margin-bottom: 14px; }
+        .form-group label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 6px; }
+        .form-group input {
+            width: 100%; padding: 10px 12px; border-radius: 8px;
+            border: 1px solid var(--border); background: var(--surface);
+            color: var(--text); font-size: 14px; outline: none;
+        }
+        .form-group input:focus { border-color: var(--accent); }
+        .error-box {
+            display: none; background: rgba(239, 68, 68, 0.12); color: #f87171;
+            border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 8px;
+            padding: 9px 12px; font-size: 12.5px; margin-bottom: 14px;
+        }
+        .submit-btn {
+            width: 100%; padding: 11px; border-radius: 10px; border: none;
+            background: var(--accent); color: #fff; font-weight: 600; font-size: 14px; cursor: pointer;
+        }
+        .submit-btn:hover { opacity: 0.92; }
+    </style>
+</head>
+<body>
+<div class="auth-card">
+    <div class="auth-header">
+        <img src="/assets/aura-logo.png" alt="AURA AI" class="auth-logo">
+        <h1>AURA AI</h1>
+        <p id="authSubtitle">Sign in to your workspace</p>
+    </div>
+
+    <div class="tabs">
+        <button class="tab-btn active" id="tabLogin">Sign In</button>
+        <button class="tab-btn" id="tabRegister">Create Account</button>
+    </div>
+
+    <div id="errorBox" class="error-box"></div>
+
+    <form id="loginForm">
+        <div class="form-group">
+            <label>Username or Email</label>
+            <input type="text" id="loginIdentifier" required placeholder="Enter username or email">
+        </div>
+        <div class="form-group">
+            <label>Password</label>
+            <input type="password" id="loginPassword" required placeholder="Enter password">
+        </div>
+        <button type="submit" class="submit-btn">Sign In</button>
+    </form>
+
+    <form id="registerForm" style="display:none;">
+        <div class="form-group">
+            <label>Username</label>
+            <input type="text" id="regUsername" required placeholder="Choose a username">
+        </div>
+        <div class="form-group">
+            <label>Email</label>
+            <input type="email" id="regEmail" required placeholder="Enter your email">
+        </div>
+        <div class="form-group">
+            <label>Password (min 6 chars)</label>
+            <input type="password" id="regPassword" required minlength="6" placeholder="Create a password">
+        </div>
+        <button type="submit" class="submit-btn">Create Account</button>
+    </form>
+</div>
+
+<script>
+    if (localStorage.getItem('aura_token')) {
+        window.location.href = '/';
+    }
+
+    const tabLogin = document.getElementById('tabLogin');
+    const tabRegister = document.getElementById('tabRegister');
+    const loginForm = document.getElementById('loginForm');
+    const registerForm = document.getElementById('registerForm');
+    const errorBox = document.getElementById('errorBox');
+    const authSubtitle = document.getElementById('authSubtitle');
+
+    function showError(msg) {
+        errorBox.textContent = msg;
+        errorBox.style.display = 'block';
+    }
+
+    tabLogin.addEventListener('click', () => {
+        tabLogin.classList.add('active');
+        tabRegister.classList.remove('active');
+        loginForm.style.display = 'block';
+        registerForm.style.display = 'none';
+        authSubtitle.textContent = 'Sign in to your workspace';
+        errorBox.style.display = 'none';
+    });
+
+    tabRegister.addEventListener('click', () => {
+        tabRegister.classList.add('active');
+        tabLogin.classList.remove('active');
+        registerForm.style.display = 'block';
+        loginForm.style.display = 'none';
+        authSubtitle.textContent = 'Create your AURA AI account';
+        errorBox.style.display = 'none';
+    });
+
+    loginForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        errorBox.style.display = 'none';
+        const username = document.getElementById('loginIdentifier').value.trim();
+        const password = document.getElementById('loginPassword').value;
+        try {
+            const res = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                showError(data.error || 'Login failed');
+                return;
+            }
+            localStorage.setItem('aura_token', data.token);
+            localStorage.setItem('aura_user', JSON.stringify(data.user));
+            window.location.href = '/';
+        } catch (err) {
+            showError('Connection error');
+        }
+    });
+
+    registerForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        errorBox.style.display = 'none';
+        const username = document.getElementById('regUsername').value.trim();
+        const email = document.getElementById('regEmail').value.trim();
+        const password = document.getElementById('regPassword').value;
+        try {
+            const res = await fetch('/api/auth/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, email, password })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                showError(data.error || 'Registration failed');
+                return;
+            }
+            localStorage.setItem('aura_token', data.token);
+            localStorage.setItem('aura_user', JSON.stringify(data.user));
+            window.location.href = '/';
+        } catch (err) {
+            showError('Connection error');
+        }
+    });
+</script>
+</body>
+</html>
