@@ -11,6 +11,11 @@
         logoutBtn.addEventListener('click', () => {
             localStorage.removeItem('aura_token');
             localStorage.removeItem('aura_user');
+            localStorage.removeItem('aura_groq_key');
+            localStorage.removeItem('aura_gemini_key');
+            localStorage.removeItem('aura_openrouter_key');
+            localStorage.removeItem('aura_nvidia_key');
+            localStorage.removeItem('aura_omniroute_key');
             window.location.href = '/login.html';
         });
     }
@@ -45,7 +50,12 @@
     const closeSettingsBtn = document.getElementById('closeSettingsBtn');
     const saveSettingsBtn = document.getElementById('saveSettingsBtn');
     const sidebar = document.getElementById('sidebar');
+    const sidebarBackdrop = document.getElementById('sidebarBackdrop');
     const toggleSidebarBtn = document.getElementById('toggleSidebarBtn');
+    const closeSidebar = () => {
+        sidebar.classList.remove('open');
+        if (sidebarBackdrop) sidebarBackdrop.classList.remove('open');
+    };
 
     // Init theme
     const savedTheme = localStorage.getItem('aura_theme') || 'dark';
@@ -63,7 +73,13 @@
     });
 
     if (toggleSidebarBtn) {
-        toggleSidebarBtn.addEventListener('click', () => sidebar.classList.toggle('open'));
+        toggleSidebarBtn.addEventListener('click', () => {
+            const isOpen = sidebar.classList.toggle('open');
+            if (sidebarBackdrop) sidebarBackdrop.classList.toggle('open', isOpen);
+        });
+    }
+    if (sidebarBackdrop) {
+        sidebarBackdrop.addEventListener('click', closeSidebar);
     }
 
     webSearchToggle.addEventListener('click', () => {
@@ -252,7 +268,7 @@
         currentConversationId = null;
         messagesContainer.innerHTML = '';
         welcomeScreen.style.display = 'block';
-        sidebar.classList.remove('open');
+        closeSidebar();
     });
 
     async function loadConversations() {
@@ -289,7 +305,7 @@
         const res = await fetch(`/api/chat/conversations/${id}/messages`);
         const msgs = await res.json();
         msgs.forEach(m => appendMessage(m.role, m.content));
-        sidebar.classList.remove('open');
+        closeSidebar();
         loadConversations();
     }
 

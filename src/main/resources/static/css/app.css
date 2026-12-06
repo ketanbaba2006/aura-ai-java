@@ -30,10 +30,11 @@ body {
     background: var(--bg-main);
     color: var(--text-primary);
     height: 100vh;
+    height: 100dvh;
     overflow: hidden;
 }
 
-.app-shell { display: flex; height: 100vh; width: 100vw; }
+.app-shell { display: flex; height: 100vh; height: 100dvh; width: 100%; overflow: hidden; }
 
 /* Sidebar */
 .sidebar {
@@ -221,9 +222,28 @@ body {
 }
 
 .mobile-only { display: none; }
+.sidebar-backdrop { display: none; }
 @media (max-width: 768px) {
-    .sidebar { position: fixed; left: -270px; top: 0; bottom: 0; z-index: 50; transition: left 0.2s; }
+    .sidebar {
+        position: fixed; left: -280px; top: 0; bottom: 0;
+        height: 100vh; height: 100dvh; max-width: 82vw;
+        z-index: 50; transition: left 0.2s ease;
+    }
     .sidebar.open { left: 0; }
+    .sidebar-backdrop.open {
+        display: block; position: fixed; inset: 0;
+        background: rgba(0, 0, 0, 0.55); z-index: 40;
+    }
     .mobile-only { display: flex; }
+    .topbar { padding: 0 12px; gap: 10px; justify-content: flex-start; }
+    .model-selector { flex: 1; min-width: 0; }
+    .model-select { width: 100%; max-width: 100%; text-overflow: ellipsis; }
+    .chat-scroll { padding: 16px 12px; }
+    .welcome-screen { margin-top: 20px; }
+    .welcome-title { font-size: 22px; }
     .suggestions-grid { grid-template-columns: 1fr; }
+    .msg-user { max-width: 88%; }
+    .msg-body table { display: block; overflow-x: auto; max-width: 100%; }
+    .input-dock { padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); }
+    .input-box textarea, .sidebar-search input, .modal input { font-size: 16px; }
 }
