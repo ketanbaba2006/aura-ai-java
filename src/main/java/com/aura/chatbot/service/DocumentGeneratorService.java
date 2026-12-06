@@ -132,12 +132,15 @@ public class DocumentGeneratorService {
             float y = 785;
 
             if (title != null && !title.isBlank()) {
-                cs.beginText();
-                cs.setFont(boldFont, 15);
-                cs.newLineAtOffset(margin, y);
-                cs.showText(cleanText(title, false));
-                cs.endText();
-                y -= 26;
+                for (String tl : wrapText(cleanText(title, false), 65)) {
+                    cs.beginText();
+                    cs.setFont(boldFont, 15);
+                    cs.newLineAtOffset(margin, y);
+                    cs.showText(tl);
+                    cs.endText();
+                    y -= 20;
+                }
+                y -= 8;
             }
 
             int i = 0;
@@ -223,9 +226,61 @@ public class DocumentGeneratorService {
                     continue;
                 }
 
-                // Normal text line
-                String cleaned = cleanText(rawLines[i], isUnicode);
-                List<String> wrapped = wrapText(cleaned, 90);
+                // Horizontal rule (---, ***, ___)
+                if (line.matches("^(-{3,}|\\*{3,}|_{3,})$")) {
+                    if (y < 60) {
+                        drawFooter(cs, pageNum++);
+                        cs.close();
+                        page = new PDPage(PDRectangle.A4);
+                        doc.addPage(page);
+                        cs = new PDPageContentStream(doc, page);
+                        y = 785;
+                    }
+                    cs.setStrokingColor(new Color(200, 205, 212));
+                    cs.moveTo(margin, y + 4);
+                    cs.lineTo(margin + tableWidth, y + 4);
+                    cs.stroke();
+                    cs.setStrokingColor(Color.BLACK);
+                    y -= 14;
+                    i++;
+                    continue;
+                }
+
+                // Detect heading / bullet / normal text formatting
+                PDFont lineFont = regularFont;
+                float fontSize = 10.5f;
+                float lineStep = 15f;
+                float indent = 0f;
+                int wrapChars = 88;
+                String textToRender = rawLines[i];
+
+                if (line.startsWith("# ")) {
+                    lineFont = boldFont;
+                    fontSize = 14f;
+                    lineStep = 19f;
+                    wrapChars = 68;
+                    textToRender = line.substring(2).trim();
+                } else if (line.startsWith("## ")) {
+                    lineFont = boldFont;
+                    fontSize = 12.5f;
+                    lineStep = 17f;
+                    wrapChars = 76;
+                    textToRender = line.substring(3).trim();
+                } else if (line.startsWith("### ")) {
+                    lineFont = boldFont;
+                    fontSize = 11.5f;
+                    lineStep = 16f;
+                    wrapChars = 82;
+                    textToRender = line.substring(4).trim();
+                } else if (line.startsWith("* ") || line.startsWith("- ")) {
+                    indent = 10f;
+                    wrapChars = 84;
+                    textToRender = (isUnicode ? "• " : "- ") + line.substring(2).trim();
+                }
+
+                boolean useUnicodeForLine = isUnicode && (lineFont instanceof PDType0Font);
+                String cleaned = cleanText(textToRender, useUnicodeForLine);
+                List<String> wrapped = wrapText(cleaned, wrapChars);
                 for (String wl : wrapped) {
                     if (y < 55) {
                         drawFooter(cs, pageNum++);
@@ -236,11 +291,11 @@ public class DocumentGeneratorService {
                         y = 785;
                     }
                     cs.beginText();
-                    cs.setFont(regularFont, 10.5f);
-                    cs.newLineAtOffset(margin, y);
+                    cs.setFont(lineFont, fontSize);
+                    cs.newLineAtOffset(margin + indent, y);
                     cs.showText(wl);
                     cs.endText();
-                    y -= 15;
+                    y -= lineStep;
                 }
                 i++;
             }
@@ -290,6 +345,7 @@ public class DocumentGeneratorService {
     private String cleanText(String s, boolean unicodeSupported) {
         if (s == null) return "";
         String cleaned = s.replace("**", "").replace("__", "").replace("`", "");
+        cleaned = cleaned.replaceAll("(?<!\\*)\\*(?!\\*)([^*]+)\\*(?!\\*)", "$1");
         if (cleaned.startsWith("### ")) cleaned = cleaned.substring(4);
         else if (cleaned.startsWith("## ")) cleaned = cleaned.substring(3);
         else if (cleaned.startsWith("# ")) cleaned = cleaned.substring(2);
@@ -297,6 +353,13 @@ public class DocumentGeneratorService {
         if (unicodeSupported) {
             return cleaned.replace("\t", "    ");
         }
+        cleaned = cleaned
+                .replace('\u2018', '\'').replace('\u2019', '\'')
+                .replace('\u201C', '"').replace('\u201D', '"')
+                .replace('\u2013', '-').replace('\u2014', '-')
+                .replace('\u2022', '-')
+                .replace("\u2026", "...")
+                .replace('\u00A0', ' ');
         StringBuilder sb = new StringBuilder();
         for (char c : cleaned.toCharArray()) {
             if (c >= 32 && c <= 126) sb.append(c);

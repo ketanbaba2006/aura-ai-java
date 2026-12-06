@@ -216,7 +216,7 @@ public class ChatController {
                 if (requestedFormat != null && attachments.isEmpty() && isPureExportRequest(message) && conv != null) {
                     String lastAssistantContent = findLastAssistantMessage(conv);
                     if (lastAssistantContent != null && !lastAssistantContent.isBlank()) {
-                        String docTitle = findLastUserTitle(conv);
+                        String docTitle = extractDocumentTitle(lastAssistantContent, conv);
                         DocumentGeneratorService.GeneratedFile gen = documentGeneratorService.generate(docTitle, lastAssistantContent, requestedFormat);
                         String confirmMsg = "Here is your **" + requestedFormat.toUpperCase() + "** document generated from the previous response:";
                         sendEvent(emitter, "token", Map.of("content", confirmMsg));
@@ -284,7 +284,7 @@ public class ChatController {
 
                 if (requestedFormat != null && hasRealReply) {
                     try {
-                        String docTitle = message.length() > 50 ? message.substring(0, 50) : message;
+                        String docTitle = extractDocumentTitle(reply, conv);
                         DocumentGeneratorService.GeneratedFile gen = documentGeneratorService.generate(docTitle, reply, requestedFormat);
                         sendEvent(emitter, "document", Map.of(
                                 "downloadUrl", "/api/download/" + gen.id(),
@@ -332,11 +332,34 @@ public class ChatController {
         return null;
     }
 
+    private String extractDocumentTitle(String content, ConversationService.Conversation conv) {
+        if (content != null && !content.isBlank()) {
+            String[] lines = content.replace("\r", "").split("\n");
+            for (String raw : lines) {
+                String t = raw.trim();
+                if (t.isEmpty()) continue;
+                if (t.startsWith("# ")) return trimTitle(t.substring(2).trim());
+                if (t.startsWith("## ")) return trimTitle(t.substring(3).trim());
+                if (t.toLowerCase().startsWith("title:")) return trimTitle(t.substring(6).trim());
+                if (t.toLowerCase().startsWith("research paper:")) return trimTitle(t);
+                break;
+            }
+        }
+        return findLastUserTitle(conv);
+    }
+
+    private String trimTitle(String t) {
+        String cleaned = t.replace("**", "").replace("__", "").replace("`", "").trim();
+        return cleaned.length() > 80 ? cleaned.substring(0, 80).trim() : cleaned;
+    }
+
     private String findLastUserTitle(ConversationService.Conversation conv) {
         for (int i = conv.messages.size() - 2; i >= 0; i--) {
             ConversationService.ChatMsg m = conv.messages.get(i);
             if ("user".equals(m.role) && m.content != null && !m.content.isBlank()) {
-                return m.content.length() > 50 ? m.content.substring(0, 50) : m.content;
+                String t = m.content.replaceAll("^\\[[^\\]]+\\]\\s*", "").trim();
+                if (t.isEmpty()) t = m.content.trim();
+                return t.length() > 50 ? t.substring(0, 50) : t;
             }
         }
         return "AURA_Document";
