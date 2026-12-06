@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.net.URLEncoder;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -24,21 +25,28 @@ public class RealtimeSearchService {
         List<Map<String, String>> results = new ArrayList<>();
         try {
             String encoded = URLEncoder.encode(query, StandardCharsets.UTF_8);
-            String url = "https://html.duckduckgo.com/html/?q=" + encoded;
+            String url = "https://lite.duckduckgo.com/lite/?q=" + encoded;
             Document doc = Jsoup.connect(url)
                     .userAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                     .timeout(8000)
                     .get();
 
-            Elements items = doc.select(".result");
+            Elements items = doc.select("a.result-link");
             for (Element item : items) {
                 if (results.size() >= maxResults) break;
-                Element titleEl = item.selectFirst(".result__a");
-                Element snippetEl = item.selectFirst(".result__snippet");
-                if (titleEl != null) {
-                    String title = titleEl.text().trim();
-                    String href = titleEl.attr("href");
-                    String snippet = snippetEl != null ? snippetEl.text().trim() : "";
+                if (item != null) {
+                    String title = item.text().trim();
+                    String href = item.attr("href");
+                    String snippet = item.closest("tr").nextElementSibling() != null
+                            ? item.closest("tr").nextElementSibling().text().trim() : "";
+                    if (href.startsWith("//")) href = "https:" + href;
+                    int encodedStart = href.indexOf("uddg=");
+                    if (encodedStart >= 0) {
+                        String encodedUrl = href.substring(encodedStart + 5);
+                        int end = encodedUrl.indexOf('&');
+                        if (end >= 0) encodedUrl = encodedUrl.substring(0, end);
+                        href = URLDecoder.decode(encodedUrl, StandardCharsets.UTF_8);
+                    }
                     if (!title.isEmpty()) {
                         results.add(Map.of(
                                 "title", title,
